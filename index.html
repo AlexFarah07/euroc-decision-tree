@@ -13,7 +13,7 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 14px; }
-  .app { display: flex; flex-direction: column; height: 100vh; }
+  .app { display: flex; flex-direction: column; height: 100vh; padding-bottom: 18px; }
   header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   header h1 { font-size: 16px; font-weight: 600; margin: 0; color: var(--navy); white-space: nowrap; }
   .stats { color: var(--muted); font-size: 13px; white-space: nowrap; }
@@ -33,7 +33,8 @@
   .notice { padding: 6px 16px; font-size: 12px; background: #fff7e6; color: #854f0b; border-bottom: 1px solid #fae3b5; display: none; }
   .notice.show { display: block; }
   .main { flex: 1; display: flex; min-height: 0; position: relative; }
-  .canvas { flex: 1; overflow: auto; position: relative; background: #fff; }
+  .canvas { flex: 1; overflow: auto; position: relative; background: #fff; cursor: grab; }
+  .canvas.panning { cursor: grabbing; user-select: none; }
   svg { display: block; }
   .node { cursor: pointer; }
   .node text { pointer-events: none; }
@@ -92,7 +93,7 @@
   <div class="main">
     <div class="canvas" id="canvas"><div class="loading">Loading decisions…</div></div>
     <aside id="panel"></aside>
-    <div class="help" id="help">Click a block to see its rationale and everything it affects. Click empty space to clear.</div>
+    <div class="help" id="help">Drag the background to move around. Click a block to see its rationale and everything it affects.</div>
   </div>
 </div>
 <script>
@@ -341,7 +342,7 @@ function render() {
   canvas.innerHTML = "";
   svg = el("svg", { width: L.width * zoom, height: L.height * zoom, viewBox: `0 0 ${L.width} ${L.height}`, role: "img", "aria-label": "Design decision tree" });
   canvas.appendChild(svg);
-  svg.addEventListener("click", e => { if (e.target === svg || e.target.classList.contains("bg")) select(null); });
+  svg.addEventListener("click", e => { if (dragMoved) return; if (e.target === svg || e.target.classList.contains("bg")) select(null); });
 
   const bands = el("g", {}, svg);
   L.lanes.forEach((l, i) => {
@@ -582,6 +583,20 @@ document.getElementById("search").addEventListener("keydown", e => {
   if (hit) { if (!vis.has(hit)) { document.getElementById("reqMode").value = "all"; render(); } select(hit); }
 });
 window.addEventListener("resize", () => L && stick());
+let dragStart = null, dragMoved = false;
+const cv = document.getElementById("canvas");
+cv.addEventListener("pointerdown", e => {
+  if (e.button !== 0 || e.target.closest(".node")) return;
+  dragStart = { x: e.clientX, y: e.clientY, l: cv.scrollLeft, t: cv.scrollTop }; dragMoved = false;
+});
+window.addEventListener("pointermove", e => {
+  if (!dragStart) return;
+  const dx = e.clientX - dragStart.x, dy = e.clientY - dragStart.y;
+  if (!dragMoved && Math.hypot(dx, dy) < 4) return;
+  dragMoved = true; cv.classList.add("panning");
+  cv.scrollLeft = dragStart.l - dx; cv.scrollTop = dragStart.t - dy;
+});
+window.addEventListener("pointerup", () => { if (!dragStart) return; dragStart = null; cv.classList.remove("panning"); setTimeout(() => dragMoved = false, 0); });
 load();
 </script>
 </body>
