@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EuRoC 27 · Design decision tree</title>
+<style>
+  :root {
+    --ink: #1f2933; --muted: #5f6b7a; --faint: #9aa0a6; --line: #e3e7ec; --bg: #ffffff; --panel: #f7f8fa;
+    --navy: #1f3a5f; --frozen: #1d9e75; --open: #ef9f27; --superseded: #9aa0a6;
+    --up: #378add; --down: #d85a30; --sel: #185fa5;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 14px; }
+  .app { display: flex; flex-direction: column; height: 100vh; }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 16px; font-weight: 600; margin: 0; color: var(--navy); white-space: nowrap; }
+  .stats { color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .stats b { color: var(--ink); font-weight: 600; }
+  .spacer { flex: 1; }
+  .ctrl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  input[type=search], select { height: 30px; border: 1px solid var(--line); border-radius: 6px; padding: 0 10px; font: inherit; font-size: 13px; background: #fff; color: var(--ink); }
+  input[type=search] { width: 200px; }
+  button, a.btn { height: 30px; border: 1px solid var(--line); border-radius: 6px; background: #fff; padding: 0 10px; font: inherit; font-size: 13px;
+    color: var(--ink); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  button:hover, a.btn:hover { background: var(--panel); }
+  .zoom button { width: 30px; justify-content: center; padding: 0; }
+  .legend { display: flex; gap: 14px; align-items: center; padding: 6px 16px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  .ln { width: 22px; height: 0; border-top: 2px solid; display: inline-block; }
+  .notice { padding: 6px 16px; font-size: 12px; background: #fff7e6; color: #854f0b; border-bottom: 1px solid #fae3b5; display: none; }
+  .notice.show { display: block; }
+  .main { flex: 1; display: flex; min-height: 0; position: relative; }
+  .canvas { flex: 1; overflow: auto; position: relative; background: #fff; }
+  svg { display: block; }
+  .node { cursor: pointer; }
+  .node text { pointer-events: none; }
+  .dim { opacity: .14; }
+  .edge { fill: none; }
+  aside { width: 380px; border-left: 1px solid var(--line); background: #fff; overflow: auto; display: none; }
+  aside.open { display: block; }
+  .ph { position: sticky; top: 0; background: #fff; border-bottom: 1px solid var(--line); padding: 14px 16px 12px; display: flex; gap: 10px; align-items: flex-start; }
+  .ph h2 { font-size: 15px; margin: 0; line-height: 1.35; flex: 1; }
+  .ph button { height: 26px; width: 26px; padding: 0; justify-content: center; flex: none; }
+  .pb { padding: 12px 16px 24px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .chip { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: var(--panel); color: var(--muted); border: 1px solid var(--line); }
+  .field { margin: 14px 0 0; }
+  .field h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--faint); margin: 0 0 5px; font-weight: 600; }
+  .field p { margin: 0; line-height: 1.5; white-space: pre-wrap; }
+  .field .empty { color: var(--faint); font-style: italic; }
+  .links a { display: block; color: var(--sel); text-decoration: none; padding: 3px 0; cursor: pointer; line-height: 1.35; }
+  .links a:hover { text-decoration: underline; }
+  .warn { margin-top: 18px; padding: 10px 12px; background: #fdecec; color: #8a1c1c; border-radius: 6px; font-size: 12px; line-height: 1.5; }
+  .help { position: absolute; right: 16px; top: 12px; font-size: 12px; color: var(--muted); background: rgba(255,255,255,.92); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; pointer-events: none; }
+  .loading { padding: 40px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>EuRoC 27 · Design decision tree</h1>
+    <div class="stats" id="stats"></div>
+    <div class="spacer"></div>
+    <div class="ctrl">
+      <input type="search" id="search" placeholder="Search decisions or RQT IDs" aria-label="Search">
+      <select id="reqMode" aria-label="Requirements shown">
+        <option value="linked">Requirements: linked only</option>
+        <option value="all">Requirements: all</option>
+        <option value="none">Requirements: hidden</option>
+      </select>
+      <label style="font-size:13px;color:var(--muted);display:flex;gap:5px;align-items:center"><input type="checkbox" id="hideSup"> Hide superseded</label>
+      <span class="zoom" style="display:flex;gap:4px"><button id="zout" aria-label="Zoom out">−</button><button id="zfit" aria-label="Fit" style="width:auto;padding:0 8px">Fit</button><button id="zin" aria-label="Zoom in">+</button></span>
+      <button id="reload" title="Reload from Google Sheets">Reload</button>
+      <a class="btn" id="editSheet" target="_blank" rel="noopener">Edit sheet</a>
+    </div>
+  </header>
+  <div class="legend">
+    <span><i class="sw" style="background:var(--frozen)"></i>Frozen</span>
+    <span><i class="sw" style="background:var(--open)"></i>Open</span>
+    <span><i class="sw" style="background:var(--superseded)"></i>Superseded</span>
+    <span><i class="sw" style="background:#eef1f5;border:1px solid #c9d1db"></i>SRD requirement</span>
+    <span><i class="ln" style="border-color:#8b9098"></i>Same subteam</span>
+    <span><i class="ln" style="border-color:#d85a30"></i>Between subteams</span>
+    <span><i class="ln" style="border-color:#b8bec6;border-top-style:dashed"></i>From requirement</span>
+    <span><i class="ln" style="border-color:var(--up)"></i>Depends on</span>
+    <span><i class="ln" style="border-color:var(--down)"></i>Affects</span>
+  </div>
+  <div class="notice" id="notice"></div>
+  <div class="main">
+    <div class="canvas" id="canvas"><div class="loading">Loading decisions…</div></div>
+    <aside id="panel"></aside>
+    <div class="help" id="help">Click a block to see its rationale and everything it affects. Click empty space to clear.</div>
+  </div>
+</div>
+<script>
+const CONFIG = {
+  decisionsUrl: "https://docs.google.com/spreadsheets/d/e/2PACX-1vTHI_qz6k4gM2t3QAXQGOBolGGNF9tQ0dvbloZ5mZ9KU464P3WcEVaRUqQLqizgGOfrPF9dk4MkV7vq/pub?output=csv",
+  requirementsUrl: "https://docs.google.com/spreadsheets/d/e/2PACX-1vTHI_qz6k4gM2t3QAXQGOBolGGNF9tQ0dvbloZ5mZ9KU464P3WcEVaRUqQLqizgGOfrPF9dk4MkV7vq/pub?gid=564846465&single=true&output=csv",
+  phasesUrl: "https://docs.google.com/spreadsheets/d/e/2PACX-1vTHI_qz6k4gM2t3QAXQGOBolGGNF9tQ0dvbloZ5mZ9KU464P3WcEVaRUqQLqizgGOfrPF9dk4MkV7vq/pub?gid=1044336349&single=true&output=csv",
+  defaultPhases: [
+    { Phase: "IDR", Start: "2026-11-25", End: "2026-12-09" },
+    { Phase: "PDR", Start: "2026-12-09", End: "2027-01-06" },
+    { Phase: "CDR", Start: "2027-01-06", End: "2027-02-10" },
+    { Phase: "Manufacturing", Start: "2027-02-10", End: "2027-03-31" },
+    { Phase: "Testing", Start: "2027-03-31", End: "2027-05-26" }
+  ],
+  editUrl: "https://docs.google.com/spreadsheets/d/1JlmxgNNUmMZiiTPqu5qYx7RTHvTiD5V0zaYOKr92Cog/edit",
+  lanes: ["SRD", "System", "Aerostructures", "Propulsion", "Recovery", "Avionics", "Simulation"]
+};
+const SNAPSHOT = {"decisions": [{"Decision": "SRD issue 1.1 applies", "Subteam": "SRD", "Status": "Frozen", "Date": "2026-11-25", "Depends on": "", "SRD requirements": "All", "Proof type": "", "Notes": "Root of every decision", "Rationale": "", "Notion link": ""}, {"Decision": "S3 category: COTS solid motor to 3000 m", "Subteam": "System", "Status": "Frozen", "Date": "2026-11-25", "Depends on": "SRD issue 1.1 applies", "SRD requirements": "RQT-0015 RQT-0025", "Proof type": "", "Notes": "Chosen category", "Rationale": "", "Notion link": ""}, {"Decision": "Payload of at least 1 kg in a standard form factor", "Subteam": "System", "Status": "Frozen", "Date": "2026-11-25", "Depends on": "SRD issue 1.1 applies", "SRD requirements": "RQT-0840 RQT-0850 RQT-0860 RQT-0870", "Proof type": "", "Notes": "CanSat 66 x 115 mm used for sizing only", "Rationale": "", "Notion link": ""}, {"Decision": "Payload fixed inside the rocket and independent of it", "Subteam": "System", "Status": "Frozen", "Date": "2026-12-02", "Depends on": "Payload of at least 1 kg in a standard form factor", "SRD requirements": "RQT-0880 RQT-0890", "Proof type": "", "Notes": "Deployable CanSat dropped for now", "Rationale": "", "Notion link": ""}, {"Decision": "Functional payload choice", "Subteam": "System", "Status": "Open", "Date": "2026-12-02", "Depends on": "Payload fixed inside the rocket and independent of it", "SRD requirements": "RQT-0880 RQT-0900", "Proof type": "", "Notes": "All subteams researching a low-risk functional payload", "Rationale": "", "Notion link": ""}, {"Decision": "Payload position and mass distribution", "Subteam": "System", "Status": "Open", "Date": "2026-12-02", "Depends on": "Functional payload choice\nNosecone tip retained by threaded rod", "SRD requirements": "RQT-1030", "Proof type": "Computational", "Notes": "Must account for the threaded rod through the nosecone", "Rationale": "", "Notion link": ""}, {"Decision": "Tube diameter", "Subteam": "System", "Status": "Open", "Date": "2026-12-02", "Depends on": "Payload of at least 1 kg in a standard form factor", "SRD requirements": "RQT-0750 RQT-0790 RQT-0850", "Proof type": "", "Notes": "To be proposed by Aerostructures", "Rationale": "", "Notion link": ""}, {"Decision": "Motor selection", "Subteam": "Propulsion", "Status": "Open", "Date": "2026-12-02", "Depends on": "S3 category: COTS solid motor to 3000 m\nTube diameter", "SRD requirements": "RQT-0015 RQT-1100", "Proof type": "Computational", "Notes": "Also shortlist a motor for a test flight before the application", "Rationale": "", "Notion link": ""}, {"Decision": "Fiberglass body tube", "Subteam": "Aerostructures", "Status": "Frozen", "Date": "2026-12-02", "Depends on": "SRD issue 1.1 applies", "SRD requirements": "RQT-0720 RQT-0800", "Proof type": "", "Notes": "RF transparent so no separate RF window section", "Rationale": "", "Notion link": ""}, {"Decision": "Nosecone profile: Von Karman or 1/2 power series", "Subteam": "Aerostructures", "Status": "Open", "Date": "2026-12-02", "Depends on": "Tube diameter", "SRD requirements": "", "Proof type": "Computational", "Notes": "Pick on ease of manufacture", "Rationale": "", "Notion link": ""}, {"Decision": "Nosecone tip retained by threaded rod", "Subteam": "Aerostructures", "Status": "Frozen", "Date": "2026-12-02", "Depends on": "Nosecone profile: Von Karman or 1/2 power series", "SRD requirements": "", "Proof type": "", "Notes": "", "Rationale": "", "Notion link": ""}, {"Decision": "Fin shape", "Subteam": "Aerostructures", "Status": "Open", "Date": "2026-12-02", "Depends on": "Tube diameter\nMotor selection", "SRD requirements": "RQT-1030", "Proof type": "Computational", "Notes": "Sized in OpenRocket for 1.5 to 2 calibres", "Rationale": "", "Notion link": ""}, {"Decision": "Fin material: fiberglass plate or plywood with fiberglass layup", "Subteam": "Aerostructures", "Status": "Open", "Date": "2026-12-02", "Depends on": "Fin shape", "SRD requirements": "", "Proof type": "Experimental", "Notes": "Based on what we can cut and sand into aerofoils in house", "Rationale": "", "Notion link": ""}, {"Decision": "Separation: nosecone ejection or deployable upper tube with coupler", "Subteam": "Aerostructures", "Status": "Open", "Date": "2026-12-02", "Depends on": "Tube diameter", "SRD requirements": "RQT-0750", "Proof type": "Analytical", "Notes": "Coupler must extend 1 calibre each side of the joint", "Rationale": "", "Notion link": ""}, {"Decision": "Thrust transfer: threaded rods with rings and thrust plate", "Subteam": "Propulsion", "Status": "Open", "Date": "2026-12-02", "Depends on": "Motor selection", "SRD requirements": "", "Proof type": "Analytical", "Notes": "", "Rationale": "", "Notion link": ""}, {"Decision": "Centering ring and bulkhead material", "Subteam": "Propulsion", "Status": "Open", "Date": "2026-12-02", "Depends on": "Thrust transfer: threaded rods with rings and thrust plate", "SRD requirements": "RQT-0720", "Proof type": "Experimental", "Notes": "Plywood or plywood with layup or fiberglass plate", "Rationale": "", "Notion link": ""}, {"Decision": "Dual deployment", "Subteam": "Recovery", "Status": "Frozen", "Date": "2026-12-02", "Depends on": "SRD issue 1.1 applies", "SRD requirements": "RQT-0340 RQT-0350 RQT-0360 RQT-0370 RQT-0380", "Proof type": "", "Notes": "Required above 450 m apogee", "Rationale": "", "Notion link": ""}, {"Decision": "Electronic ejection with two charge canisters on one side", "Subteam": "Recovery", "Status": "Frozen", "Date": "2026-12-02", "Depends on": "Dual deployment\nRedundant recovery: SRAD main and CATS Vega", "SRD requirements": "RQT-0240 RQT-0390", "Proof type": "Experimental", "Notes": "One charge per recovery chain", "Rationale": "", "Notion link": ""}, {"Decision": "Recovery rigging: quick links and swivel links and forged eyebolts", "Subteam": "Recovery", "Status": "Open", "Date": "2026-12-02", "Depends on": "Dual deployment", "SRD requirements": "RQT-0400 RQT-0730 RQT-0740", "Proof type": "", "Notes": "Full assembly layout with materials pending", "Rationale": "", "Notion link": ""}, {"Decision": "Bay fireproofing", "Subteam": "Recovery", "Status": "Open", "Date": "2026-12-02", "Depends on": "Electronic ejection with two charge canisters on one side", "SRD requirements": "RQT-0390", "Proof type": "Experimental", "Notes": "", "Rationale": "", "Notion link": ""}, {"Decision": "Parachute sizing", "Subteam": "Recovery", "Status": "Open", "Date": "2026-12-02", "Depends on": "Dual deployment\nMotor selection", "SRD requirements": "RQT-0360 RQT-0380 RQT-0410 RQT-0420", "Proof type": "Computational", "Notes": "Needs lift-off mass from Simulation", "Rationale": "", "Notion link": ""}, {"Decision": "Redundant recovery: SRAD main and CATS Vega", "Subteam": "Avionics", "Status": "Frozen", "Date": "2026-12-02", "Depends on": "SRD issue 1.1 applies", "SRD requirements": "RQT-0240 RQT-0250 RQT-0430 RQT-0450", "Proof type": "Experimental", "Notes": "Each computer fires drogue and main on its own", "Rationale": "", "Notion link": ""}, {"Decision": "SRAD data logging PCB", "Subteam": "Avionics", "Status": "Frozen", "Date": "2026-12-02", "Depends on": "Redundant recovery: SRAD main and CATS Vega", "SRD requirements": "RQT-0300 RQT-0510", "Proof type": "Experimental", "Notes": "Kept out of both recovery firing paths", "Rationale": "", "Notion link": ""}, {"Decision": "PCB approach: chips or breakout boards", "Subteam": "Avionics", "Status": "Open", "Date": "2026-12-02", "Depends on": "SRAD data logging PCB", "SRD requirements": "", "Proof type": "", "Notes": "", "Rationale": "", "Notion link": ""}, {"Decision": "Battery voltage: 9.6 V nominal", "Subteam": "Avionics", "Status": "Open", "Date": "2026-12-02", "Depends on": "Redundant recovery: SRAD main and CATS Vega", "SRD requirements": "RQT-0300 RQT-0320", "Proof type": "Analytical", "Notes": "LiFePO4 or NiMH; one voltage for all batteries", "Rationale": "", "Notion link": ""}, {"Decision": "Power rail", "Subteam": "Avionics", "Status": "Open", "Date": "2026-12-02", "Depends on": "Battery voltage: 9.6 V nominal", "SRD requirements": "RQT-0310 RQT-0320", "Proof type": "Experimental", "Notes": "Charging rail would make on-pad battery access easier", "Rationale": "", "Notion link": ""}, {"Decision": "Arming switches accessible from the ground", "Subteam": "Avionics", "Status": "Open", "Date": "2026-12-02", "Depends on": "Redundant recovery: SRAD main and CATS Vega", "SRD requirements": "RQT-0260 RQT-0270 RQT-0280", "Proof type": "", "Notes": "Magnetic switches being considered; confirm with EuRoC", "Rationale": "", "Notion link": ""}, {"Decision": "Electronics test plan: vacuum and bump and IMU drop and thermal", "Subteam": "Avionics", "Status": "Open", "Date": "2026-12-02", "Depends on": "Redundant recovery: SRAD main and CATS Vega", "SRD requirements": "RQT-0510 RQT-0520", "Proof type": "Experimental", "Notes": "Thermal test is a mandatory signed deliverable", "Rationale": "", "Notion link": ""}, {"Decision": "Simulation tools: OpenRocket for design and RocketPy for submission", "Subteam": "Simulation", "Status": "Frozen", "Date": "2026-12-02", "Depends on": "SRD issue 1.1 applies", "SRD requirements": "", "Proof type": "Computational", "Notes": "RocketPy file required with the Concept Report", "Rationale": "", "Notion link": ""}], "requirements": [{"ID": "RQT-0010", "Title": "Non-toxic propellants", "SRD section": "4.1 General Requirements", "Requirement": "Launch vehicles entering EuRoC shall use non-toxic propellants.", "Applies to (SRD)": "Propulsion systems", "Verification": "S", "Owner": "Propulsion", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0015", "Title": "COTS motors eligibility", "SRD section": "4.1 General Requirements", "Requirement": "All COTS motors shall be selected from the official EuRoC Motors List [RD02].", "Applies to (SRD)": "COTS motors", "Verification": "S", "Owner": "Propulsion", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0025", "Title": "Ignition systems for solid motors", "SRD section": "4.2 Ignition Systems", "Requirement": "All solid motors shall use the electronic ignition system provided by EuRoC.", "Applies to (SRD)": "COTS and SRAD Solid Motors", "Verification": "S", "Owner": "Propulsion", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0030", "Title": "Ground-start ignition circuit arming distance", "SRD section": "4.2.1 Safing and Arming", "Requirement": "All ground-started propulsion system ignition circuits/sequences shall be capable of being armed and disarmed with no personnel within 15 m of the launch vehicle.", "Applies to (SRD)": "Ground-started ignition circuits", "Verification": "SC", "Owner": "Propulsion", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0240", "Title": "Redundant recovery system electronics", "SRD section": "5.1 General Requirements", "Requirement": "Launch vehicles shall implement fully redundant recovery system electronics, including sensors/flight computers and \"electric initiators\", with a separate power supply (i.e., battery).", "Applies to (SRD)": "Recovery system", "Verification": "S", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0250", "Title": "Redundant COTS recovery electronics", "SRD section": "5.1 General Requirements", "Requirement": "At least one redundant recovery system electronics subsystem shall implement a COTS flight computer.", "Applies to (SRD)": "Recovery system", "Verification": "S", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0260", "Title": "Recovery electronics access panel", "SRD section": "5.1 General Requirements", "Requirement": "All electronics switches or connectors that need to be manually operated shall be accessible from outside the vehicle via either access panels or direct mounting on the outer skin.", "Applies to (SRD)": "All electronics", "Verification": "SC", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0270", "Title": "Recovery electronics location", "SRD section": "5.1 General Requirements", "Requirement": "All electronics switches or connectors that need to be manually operated shall be readily accessible from the ground, when the rocket is in vertical launch position.", "Applies to (SRD)": "All electronics", "Verification": "SC", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0280", "Title": "Recovery electronics access", "SRD section": "5.1 General Requirements", "Requirement": "All electronics switches or connectors that need to be manually operated shall be mounted on the vehicle side opposite to the launch rail.", "Applies to (SRD)": "Recovery system", "Verification": "SC", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0290", "Title": "Recovery system energetic devices", "SRD section": "5.1 General Requirements", "Requirement": "All stored-energy devices (i.e., energetics) used in recovery systems shall comply with the energetic device requirements defined in Section 6.1 of this document.", "Applies to (SRD)": "Recovery system energetic devices", "Verification": "S", "Owner": "Recovery", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0300", "Title": "Onboard power systems", "SRD section": "5.1 General Requirements", "Requirement": "All onboard systems shall be free of batteries with either lithium-polymer or lithium (non- rechargeable) chemistry.", "Applies to (SRD)": "Onboard power systems", "Verification": "S, I", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0310", "Title": "Onboard power systems access", "SRD section": "5.1 General Requirements", "Requirement": "Onboard batteries shall be readily accessible from the ground, when the rocket is in vertical launch position.", "Applies to (SRD)": "Onboard power systems", "Verification": "SC", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0320", "Title": "Launch rail standby time", "SRD section": "5.1 General Requirements", "Requirement": "Onboard power systems shall have at least six hours of battery lifetime on the launch rail.", "Applies to (SRD)": "Onboard power systems", "Verification": "S", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0340", "Title": "Dual deployment recovery", "SRD section": "5.2 Dual Deployment Parachute and Parafoil Recovery", "Requirement": "Each independently recovered launch vehicle body, anticipated to reach an apogee above 450 m above ground level (AGL), shall follow a dual deployment recovery operations concept.", "Applies to (SRD)": "All launch vehicles", "Verification": "A, C", "Owner": "Recovery", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0350", "Title": "Initial deployment event altitude", "SRD section": "5.2 Dual Deployment Parachute and Parafoil Recovery", "Requirement": "The initial deployment event shall occur at or near apogee.", "Applies to (SRD)": "Any part, assembly or device, featuring an initial deployment event", "Verification": "A, C", "Owner": "Recovery", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0360", "Title": "Initial deployment event descent velocity", "SRD section": "5.2 Dual Deployment Parachute and Parafoil Recovery", "Requirement": "The initial deployment event shall result in a descent velocity between 23 and 46 m/s.", "Applies to (SRD)": "Any part, assembly or device, featuring an initial deployment event", "Verification": "A, C", "Owner": "Recovery", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0370", "Title": "Main deployment event altitude", "SRD section": "5.2 Dual Deployment Parachute and Parafoil Recovery", "Requirement": "The main deployment event shall occur at an altitude no higher than 450 m AGL.", "Applies to (SRD)": "Any part, assembly or device, featuring a main deployment event", "Verification": "A, C", "Owner": "Recovery", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0380", "Title": "Main deployment event descent velocity", "SRD section": "5.2 Dual Deployment Parachute and Parafoil Recovery", "Requirement": "The main deployment event shall result in a descent velocity of less than 9 m/s.", "Applies to (SRD)": "Any part, assembly or device, featuring a main deployment event", "Verification": "A, C", "Owner": "Recovery", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0390", "Title": "Ejection gas protection", "SRD section": "5.2 Dual Deployment Parachute and Parafoil Recovery", "Requirement": "The recovery system shall implement adequate protection (e.g., fire-resistant material, pistons, baffles etc.) to prevent hot ejection gases (if implemented) from causing burn damage to retaining chords, parachutes, and other vital components as the specific design demands.", "Applies to (SRD)": "Recovery systems using hot ejection gases", "Verification": "S, I", "Owner": "Recovery", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0400", "Title": "Parachute swivel links", "SRD section": "5.2 Dual Deployment Parachute and Parafoil Recovery", "Requirement": "The recovery system rigging (e.g., parachute lines, risers, shock chords, etc.) shall implement swivel links at any connections including single-threaded anchors.", "Applies to (SRD)": "Recovery systems rigging", "Verification": "S, I", "Owner": "Recovery", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0410", "Title": "Dual deployment parachute coloration", "SRD section": "5.2 Dual Deployment Parachute and Parafoil Recovery", "Requirement": "Dual deployment parachutes shall be visually highly dissimilar from one another.", "Applies to (SRD)": "Dual deployment parachutes", "Verification": "S", "Owner": "Recovery", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0420", "Title": "Parachute coloration", "SRD section": "5.2 Dual Deployment Parachute and Parafoil Recovery", "Requirement": "Utilised parachutes shall use colours providing a clear contrast to a blue sky, a grey/white cloud cover and ground vegetation (i.e. avoiding certain shades of green and brown, as well as black).", "Applies to (SRD)": "All parachutes", "Verification": "S", "Owner": "Recovery", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0430", "Title": "Mandatory system", "SRD section": "5.3 Official Altitude Logging and Tracking System", "Requirement": "Launch vehicle stages and deployable payloads shall feature a mandatory operational CATS Vega Flight Computer for official altitude logging and landing site tracking purposes.", "Applies to (SRD)": "Stages of launch vehicles and deployable payloads", "Verification": "S", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0440", "Title": "CATS transmitter call-sign", "SRD section": "5.3 Official Altitude Logging and Tracking System", "Requirement": "Teams shall assign to each transmitter a \u201ccall-sign\u201d (referred to in the CATS User Manual as the tele_link_phrase telecommand) respecting a specific string format to be found in Appendix D.", "Applies to (SRD)": "CATS systems", "Verification": "S", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0450", "Title": "CATS Vega firmware update", "SRD section": "5.3 Official Altitude Logging and Tracking System", "Requirement": "Teams will be required to fly a specific firmware version in each mandatory CATS flight computer, mandated by the EuRoC organization.", "Applies to (SRD)": "CATS systems", "Verification": "S", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0460", "Title": "CATS receiver", "SRD section": "5.3 Official Altitude Logging and Tracking System", "Requirement": "The CATS Ground Station shall be used for telemetry and tracking in conjunction with the mandatory system.", "Applies to (SRD)": "CATS systems", "Verification": "S", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0470", "Title": "CATS electronics", "SRD section": "5.3 Official Altitude Logging and Tracking System", "Requirement": "CATS devices shall comply with the electronics general electronics requirements EuRoC-LV-RQT- 0260, EuRoC-LV-RQT-0270 and EuRoC-LV-RQT-0280.", "Applies to (SRD)": "CATS systems", "Verification": "S", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0480", "Title": "Cable management", "SRD section": "5.4 Safety Critical Wiring", "Requirement": "All safety critical wiring shall implement a cable management solution (e.g., wire ties, wiring, harnesses, cable raceways).", "Applies to (SRD)": "Safety critical wiring", "Verification": "S, I", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0490", "Title": "Secure connections", "SRD section": "5.4 Safety Critical Wiring", "Requirement": "All safety critical wiring/cable connections shall be sufficiently secure as to prevent de-mating due to expected launch loads.", "Applies to (SRD)": "Safety critical wiring", "Verification": "I", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0510", "Title": "Electronics thermal testing", "SRD section": "5.5 Electronics and Recovery System Testing", "Requirement": "Teams shall thermally test the electronics to know the reliable operational temperature range, implement cooling or venting provisions and monitor at least one temperature sensor representative of the electronics temperature.", "Applies to (SRD)": "Electronics", "Verification": "T", "Owner": "Avionics", "Note": "Signed test report is a mandatory deliverable", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0520", "Title": "Recovery system ground test demonstration", "SRD section": "5.5 Electronics and Recovery System Testing", "Requirement": "All recovery system mechanisms shall be successfully (without significant anomalies) tested prior to EuRoC, either by flight testing, or through one or more ground tests of key subsystems.", "Applies to (SRD)": "Recovery systems", "Verification": "T", "Owner": "Recovery", "Note": "Signed test report is a mandatory deliverable", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0530", "Title": "Energetic device safing and arming", "SRD section": "6.1 General Requirements", "Requirement": "All energetics shall be \u201csafed\u201d until the rocket is in the launch position, at which point they may be \"armed\".", "Applies to (SRD)": "All energetics other than propulsion related", "Verification": "SC", "Owner": "Recovery", "Note": "Ejection charges are energetics", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0540", "Title": "Arming device access", "SRD section": "6.1 General Requirements", "Requirement": "All energetic device arming features shall comply with the requirements EuRoC-LV-RQT-0260, EuRoC-LV-RQT-0270 and EuRoC-LV-RQT-0280.", "Applies to (SRD)": "All energetics", "Verification": "SC", "Owner": "Recovery", "Note": "Ejection charges are energetics", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0550", "Title": "Arming device location", "SRD section": "6.1 General Requirements", "Requirement": "All energetic device arming features shall be located on the airframe.", "Applies to (SRD)": "All energetics", "Verification": "S", "Owner": "Recovery", "Note": "Ejection charges are energetics", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0710", "Title": "Venting", "SRD section": "8.1 General Requirements", "Requirement": "All non-pressurized compartments of the airframe shall be vented in such a way that the pressures during flight are never above 1,05 times the atmospheric pressure at that point in the flight.", "Applies to (SRD)": "Airframe non-pressurized compartments", "Verification": "S, SC, C", "Owner": "Aerostructures", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0720", "Title": "Material selection", "SRD section": "8.1 General Requirements", "Requirement": "PVC (and similar low-temperature polymers) Public Missiles Ltd. Quantum Tube components shall not be used in any structural (i.e., load bearing) capacity, most notably as load bearing eyebolts, launch vehicle airframes, or propulsion system combustion chambers.", "Applies to (SRD)": "Load bearing structures", "Verification": "S", "Owner": "Aerostructures", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0730", "Title": "Load bearing eyebolts type", "SRD section": "8.1 General Requirements", "Requirement": "All load bearing eyebolts shall be of the closed-eye, forged type.", "Applies to (SRD)": "Load bearing eyebolts", "Verification": "SC", "Owner": "Recovery", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0740", "Title": "Load bearing eyebolts and U-bolts material", "SRD section": "8.1 General Requirements", "Requirement": "All load bearing eyebolts and U-Bolts shall be steel or stainless steel.", "Applies to (SRD)": "Load bearing eyebolts and U-bolts", "Verification": "SC", "Owner": "Recovery", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0750", "Title": "Coupling tubes", "SRD section": "8.1 General Requirements", "Requirement": "Airframe joints which implement \"coupling tubes\" shall be designed such that the coupling tube extends no less than one body calibre (1D) on either side of the joint \u2014 measured from the separation plane.", "Applies to (SRD)": "Coupling tubes", "Verification": "A, SC", "Owner": "Aerostructures", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0760", "Title": "Launch lugs mechanical attachment", "SRD section": "8.1 General Requirements", "Requirement": "Launch lugs (i.e., rail guides) shall implement \"hard points\" for mechanical attachment to the launch vehicle airframe.", "Applies to (SRD)": "Launch lugs", "Verification": "SC", "Owner": "Aerostructures", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0770", "Title": "Aft launch lug support", "SRD section": "8.1 General Requirements", "Requirement": "The aft most launch lug shall support the launch vehicle's fully loaded launch weight while vertical.", "Applies to (SRD)": "Aft launch lug", "Verification": "I, T", "Owner": "Aerostructures", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0780", "Title": "RF transparency", "SRD section": "8.1 General Requirements", "Requirement": "Any internally mounted RF transmitter, receiver or transceiver, not having the applicable antenna(s) mounted externally on the airframe, shall employ \u201cRF windows\" in the airframe shell plating (typically glass fibre panels).", "Applies to (SRD)": "Internally RF devices", "Verification": "S", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0790", "Title": "RF windows dimensioning", "SRD section": "8.1 General Requirements", "Requirement": "RF windows in the flight vehicle shell shall be a 360\u00b0 circumference and be at least two body calibres in length.", "Applies to (SRD)": "RF windows", "Verification": "S", "Owner": "Aerostructures", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0800", "Title": "RF windows material", "SRD section": "8.1 General Requirements", "Requirement": "RF windows shall be of a material other than carbon fibre.", "Applies to (SRD)": "RF windows", "Verification": "S", "Owner": "Aerostructures", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0810", "Title": "RF antennas\u2019 location", "SRD section": "8.1 General Requirements", "Requirement": "RF antennas shall be kept as far away as possible from wiring and metallic structural elements.", "Applies to (SRD)": "RF antennas", "Verification": "S", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0820", "Title": "Internal RF antennas\u2019 location", "SRD section": "8.1 General Requirements", "Requirement": "The internally mounted RF antenna(s) shall be placed at the midpoint of the RF window section.", "Applies to (SRD)": "Internal RF antennas", "Verification": "S", "Owner": "Avionics", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0830", "Title": "Identifying markings", "SRD section": "8.1 General Requirements", "Requirement": "The Team ID shall be clearly and prominently displayed on the launch vehicle airframe, visible on all four quadrants of the vehicle, as well as fore and aft, and on all components that separate from the vehicle such as deployable payloads.", "Applies to (SRD)": "Airframe and components with separation from the vehicle", "Verification": "S", "Owner": "Aerostructures", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0840", "Title": "Payloads", "SRD section": "9.1 General Requirements", "Requirement": "Teams are required to carry payload(s) on the vehicle.", "Applies to (SRD)": "Aft launch lug", "Verification": "S", "Owner": "System", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0850", "Title": "Payload form factor", "SRD section": "9.1 General Requirements", "Requirement": "Payloads shall fulfil one of following basic form factors:\n\u2022 CanSat: cylindrical shape with 115 mm height and 66 mm diameter;\n\u2022 CubeSat: cubic shape with one CubeSat Unit (1U) being defined as a 100 mm x 100 mm x 100 mm cubic structure;\n\u2022 PocketSat: cubic shape with 50 mm x 50 mm x 50 mm.", "Applies to (SRD)": "Payloads", "Verification": "S", "Owner": "System", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0860", "Title": "Payload minimum mass", "SRD section": "9.1 General Requirements", "Requirement": "The launch vehicle shall carry no less than 1000 g of payload, with no requirement applicable to the upper limit.", "Applies to (SRD)": "Payloads", "Verification": "I", "Owner": "System", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0870", "Title": "Payload mass factor", "SRD section": "9.1 General Requirements", "Requirement": "Payloads shall fulfil one of the following basic mass increments:\n\u2022 A single CanSat-type payload has a mass between 300 g and 350 g;\n\u2022 A single CubeSat-type payload has a mass between 1000 g and 1330 g;\n\u2022 A single PocketSat-type payload has a mass between 200 g and 250 g.", "Applies to (SRD)": "Payloads", "Verification": "S", "Owner": "System", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0880", "Title": "Independent payload functionality", "SRD section": "9.1 General Requirements", "Requirement": "The payload functionality must be completely independent of the launch vehicle and at the same time payloads cannot be a part of the launch vehicle functionality (e.g., a guidance and control system).", "Applies to (SRD)": "Payloads", "Verification": "S", "Owner": "System", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0890", "Title": "Payload removal for weigh-in", "SRD section": "9.1 General Requirements", "Requirement": "Teams must ensure that the payloads shall not be inextricably connected to other launch vehicle associated components (e.g., recovery system, internal structure, or airframe) while being weighed.", "Applies to (SRD)": "All launch vehicles", "Verification": "I", "Owner": "System", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-0900", "Title": "Payload materials", "SRD section": "9.1 General Requirements", "Requirement": "Payloads shall not contain significant quantities of lead or any other hazardous materials, and in case of payloads with potential biohazards such as seeds or living beings, those must not contain invasive species. The use of radioactive materials is not permitted.", "Applies to (SRD)": "Payloads", "Verification": "S", "Owner": "System", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-1000", "Title": "Launch azimuth and elevation", "SRD section": "10 Trajectory and Stability", "Requirement": "Launch vehicles shall nominally launch at an elevation angle of 84\u00b0\u00b11\u00b0 and a launch azimuth defined by the organisation at EuRoC.", "Applies to (SRD)": "All launch vehicles", "Verification": "S", "Owner": "Simulation", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-1100", "Title": "Rail take-off velocity", "SRD section": "10 Trajectory and Stability", "Requirement": "The vehicle shall be capable of achieving a rail departure speed higher than 30 m/s on the intended launch rail's length.", "Applies to (SRD)": "All launch vehicles", "Verification": "C", "Owner": "Simulation", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "RQT-1030", "Title": "Stability margin", "SRD section": "10 Trajectory and Stability", "Requirement": "Launch vehicles shall maintain a static stability margin of at least 1,5 calibres throughout the whole flight phase (upon leaving the launch rail), regardless of CG movement due to depleting consumables and shifting CP location due to wave drag effects (which may become significant as low as 0,5 Mach).", "Applies to (SRD)": "All launch vehicles", "Verification": "C", "Owner": "Simulation", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "SE-RQT-0040", "Title": "Launch rail fit check", "SRD section": "11.2 Launch Rails", "Requirement": "Teams using EuRoC launch rails shall perform a launch rail fit check as part of the Flight Readiness Review, before going to the launch range.", "Applies to (SRD)": "Launch vehicles to be launched by EuRoC launch rails.", "Verification": "I", "Owner": "Aerostructures", "Note": "", "Compliance": "Not started", "Evidence": ""}, {"ID": "SE-RQT-0050", "Title": "Launch rail bottom spacer", "SRD section": "11.2 Launch Rails", "Requirement": "Teams shall provide their own bottom spacer to define their vehicles\u2019 vertical position on the rail.", "Applies to (SRD)": "EuRoC launch rails", "Verification": "S", "Owner": "Aerostructures", "Note": "", "Compliance": "Not started", "Evidence": ""}], "saved": "7 Dec 2026"};
+
+const LANE_COLORS = { SRD: "#f1f1ef", System: "#f3f2fd", Aerostructures: "#eef6fc", Propulsion: "#fdf2ee",
+  Recovery: "#f1f8ea", Avionics: "#fcf1f5", Simulation: "#fcf7ea" };
+const LANE_TEXT = { SRD: "#444441", System: "#3c3489", Aerostructures: "#0c447c", Propulsion: "#712b13",
+  Recovery: "#27500a", Avionics: "#72243e", Simulation: "#633806" };
+const STATUS = { frozen: "#1d9e75", open: "#ef9f27", superseded: "#9aa0a6" };
+const W = 196, H = 54, RH = 34, RW = 150, RGAP = 8, REQCOLW = 2 * 150 + 8 + 44, COLW = 236, LEFT = 150, ROWGAP = 12, LANEPAD = 22, TOP = 12, AXISH = 74;
+const SVGNS = "http://www.w3.org/2000/svg";
+
+let data = null, graph = null, zoom = 1, selected = null, usedSnapshot = false;
+
+function parseCSV(t) {
+  const rows = []; let row = [], f = "", q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === ",") { row.push(f); f = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && t[i + 1] === "\n") i++; row.push(f); rows.push(row); row = []; f = ""; }
+    else f += c;
+  }
+  if (f !== "" || row.length) { row.push(f); rows.push(row); }
+  if (!rows.length) return [];
+  const hdr = rows[0].map(h => h.trim());
+  return rows.slice(1).filter(r => r.some(v => v.trim() !== "")).map(r => Object.fromEntries(hdr.map((h, i) => [h, (r[i] || "").trim()])));
+}
+
+async function fetchCSV(url) {
+  const sep = url.includes("?") ? "&" : "?";
+  const res = await fetch(url + sep + "t=" + Date.now(), { cache: "no-store" });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  return parseCSV(await res.text());
+}
+
+async function load() {
+  const notice = document.getElementById("notice");
+  notice.classList.remove("show");
+  try {
+    const [d, r] = await Promise.all([fetchCSV(CONFIG.decisionsUrl), fetchCSV(CONFIG.requirementsUrl)]);
+    if (!d.length || !("Decision" in d[0])) throw new Error("Decisions tab not recognised");
+    data = { decisions: d, requirements: r.filter(x => x.ID), phases: CONFIG.defaultPhases };
+    usedSnapshot = false;
+    if (CONFIG.phasesUrl && !CONFIG.phasesUrl.startsWith("__")) {
+      try { const ph = (await fetchCSV(CONFIG.phasesUrl)).filter(x => x.Phase && x.Start); if (ph.length) data.phases = ph; } catch (e) {}
+    }
+  } catch (e) {
+    data = { decisions: SNAPSHOT.decisions, requirements: SNAPSHOT.requirements, phases: CONFIG.defaultPhases };
+    usedSnapshot = true;
+    notice.textContent = "Couldn't reach the Google Sheet (" + e.message + "), so this shows the copy saved on " + SNAPSHOT.saved + ". Edits made since then won't appear here.";
+    notice.classList.add("show");
+  }
+  build();
+}
+
+const norm = s => (s || "").toLowerCase().replace(/\s+/g, " ").trim();
+const statusKey = s => { s = norm(s); return s.startsWith("froz") ? "frozen" : s.startsWith("super") ? "superseded" : "open"; };
+function parseDate(s) {
+  if (!s) return null;
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) return new Date(+m[3], +m[2] - 1, +m[1]);
+  const t = Date.parse(s); return isNaN(t) ? null : new Date(t);
+}
+const fmtDate = d => d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: d.getFullYear() !== 2026 ? "numeric" : undefined }) : "Undated";
+
+function build() {
+  const lanesSeen = new Set(CONFIG.lanes);
+  const nodes = [], byName = new Map(), byReq = new Map(), warnings = [];
+  data.decisions.forEach((r, i) => {
+    if (!r.Decision) return;
+    const lane = r.Subteam && r.Subteam.trim() ? r.Subteam.trim() : "System";
+    lanesSeen.add(lane);
+    const n = { id: "d" + i, kind: "decision", name: r.Decision, lane, status: statusKey(r.Status), date: parseDate(r.Date), row: r, parents: [], children: [] };
+    if (byName.has(norm(r.Decision))) warnings.push("Two decisions share the name “" + r.Decision + "”.");
+    byName.set(norm(r.Decision), n); nodes.push(n);
+  });
+  data.requirements.forEach((r, i) => {
+    const lane = r.Owner && r.Owner.trim() ? r.Owner.trim() : "System";
+    lanesSeen.add(lane);
+    const n = { id: "r" + i, kind: "req", name: r.ID, lane, row: r, parents: [], children: [] };
+    byReq.set(r.ID.toUpperCase(), n); nodes.push(n);
+  });
+  const edges = [];
+  for (const n of nodes.filter(n => n.kind === "decision")) {
+    for (const p of (n.row["Depends on"] || "").split(/[\n;]+/).map(s => s.trim()).filter(Boolean)) {
+      const pn = byName.get(norm(p));
+      if (!pn) { warnings.push("“" + n.name + "” depends on “" + p + "”, which doesn't match any decision name."); continue; }
+      if (pn === n) continue;
+      n.parents.push(pn); pn.children.push(n); edges.push({ from: pn, to: n, type: "dep" });
+    }
+    const ids = ((n.row["SRD requirements"] || "").toUpperCase().match(/(SE-)?RQT-\d{4}/g)) || [];
+    n.reqIds = ids;
+    for (const id of new Set(ids)) {
+      const rn = byReq.get(id);
+      if (!rn) continue;
+      n.parents.push(rn); rn.children.push(n); edges.push({ from: rn, to: n, type: "req" });
+    }
+  }
+    const phases = (data.phases || []).map(p => ({ name: p.Phase, start: parseDate(p.Start), end: parseDate(p.End) || parseDate(p.Start) }))
+    .filter(p => p.start).sort((a, b) => a.start - b.start);
+  graph = { nodes, edges, byName, byReq, warnings, lanes: [...lanesSeen], phases };
+  render();
+}
+
+function visibleNodes() {
+  const mode = document.getElementById("reqMode").value, hideSup = document.getElementById("hideSup").checked;
+  return graph.nodes.filter(n => {
+    if (n.kind === "req") return mode === "all" || (mode === "linked" && n.children.some(c => !(hideSup && c.status === "superseded")));
+    return !(hideSup && n.status === "superseded");
+  });
+}
+
+function layout(vis) {
+  const visSet = new Set(vis);
+  const decs = vis.filter(n => n.kind === "decision");
+  const reqs = vis.filter(n => n.kind === "req");
+  const hasReqCol = reqs.length > 0;
+  const keyOf = n => n.date ? n.date.getTime() : Infinity;
+  const dateKeys = [...new Set(decs.map(keyOf))].sort((a, b) => a - b);
+  const rank = new Map(); reqs.forEach(r => rank.set(r, 0));
+  let cur = hasReqCol ? 1 : 0; const spans = [];
+  const phases = graph.phases;
+  const phaseOf = k => k === Infinity ? -1 : phases.findIndex(p => k >= p.start.getTime() && k <= p.end.getTime());
+  const phaseIdx = dateKeys.map(phaseOf);
+  const used = new Set(phaseIdx);
+  const phaseSpans = phases.map(p => ({ name: p.name, start: p.start, end: p.end, from: null, to: null }));
+  let nextPhase = 0;
+  const fillEmptyUntil = limit => {
+    for (; nextPhase < limit; nextPhase++) {
+      if (!used.has(nextPhase)) { phaseSpans[nextPhase].from = cur; phaseSpans[nextPhase].to = cur; phaseSpans[nextPhase].empty = true; spans.push({ label: "", from: cur, to: cur, empty: true }); cur++; }
+    }
+  };
+  for (const [ki, k] of dateKeys.entries()) {
+    const pi = phaseIdx[ki];
+    if (pi >= 0) fillEmptyUntil(pi);
+    const group = decs.filter(n => keyOf(n) === k), inGroup = new Set(group), visiting = new Set();
+    const rk = n => {
+      if (rank.has(n)) return rank.get(n);
+      if (visiting.has(n)) return cur; visiting.add(n);
+      let r = cur;
+      for (const p of n.parents) {
+        if (!visSet.has(p) || p.kind === "req") continue;
+        if (inGroup.has(p)) r = Math.max(r, rk(p) + 1);
+        else if (rank.has(p)) r = Math.max(r, rank.get(p) + 1);
+      }
+      rank.set(n, r); return r;
+    };
+    group.forEach(rk);
+    const mx = Math.max(...group.map(n => rank.get(n)));
+    spans.push({ label: k === Infinity ? "Undated" : fmtDate(new Date(k)), from: cur, to: mx });
+    if (pi >= 0) { const ps = phaseSpans[pi]; ps.from = ps.from == null ? cur : ps.from; ps.to = mx; nextPhase = Math.max(nextPhase, pi + 1); }
+    cur = mx + 1;
+  }
+  fillEmptyUntil(phases.length);
+  const nCols = Math.max(cur, 1);
+  const colX = r => hasReqCol ? (r === 0 ? LEFT : LEFT + REQCOLW + (r - 1) * COLW) : LEFT + r * COLW;
+  const colW = r => hasReqCol && r === 0 ? REQCOLW : COLW;
+  const lanes = graph.lanes.filter(l => vis.some(n => n.lane === l));
+  const slot = new Map();
+  const key = n => lanes.indexOf(n.lane) * 1000 + (slot.get(n) || 0);
+  for (let c = (hasReqCol ? 1 : 0); c < nCols; c++) {
+    for (const l of lanes) {
+      const cell = vis.filter(n => rank.get(n) === c && n.lane === l);
+      const bary = n => {
+        const ps = n.parents.filter(p => slot.has(p) && p.kind === "decision");
+        return ps.length ? ps.reduce((s, p) => s + key(p), 0) / ps.length : -1;
+      };
+      cell.sort((a, b) => bary(a) - bary(b) || a.name.localeCompare(b.name));
+      cell.forEach((n, i) => slot.set(n, i));
+    }
+  }
+  if (hasReqCol) for (const l of lanes) {
+    const cell = reqs.filter(n => n.lane === l);
+    const kc = n => { const cs = n.children.filter(c => slot.has(c)); return cs.length ? cs.reduce((s, c) => s + key(c) + rank.get(c) * 0.01, 0) / cs.length : 1e9; };
+    cell.sort((a, b) => kc(a) - kc(b) || a.name.localeCompare(b.name));
+    cell.forEach((n, i) => slot.set(n, i));
+  }
+  const laneInner = new Map();
+  for (const l of lanes) {
+    let h = H;
+    const nReq = reqs.filter(n => n.lane === l).length;
+    if (nReq) h = Math.max(h, Math.ceil(nReq / 2) * (RH + RGAP) - RGAP);
+    for (let c = (hasReqCol ? 1 : 0); c < nCols; c++) {
+      const k = vis.filter(n => n.lane === l && rank.get(n) === c).length;
+      if (k) h = Math.max(h, k * (H + ROWGAP) - ROWGAP);
+    }
+    laneInner.set(l, h);
+  }
+  const laneTop = new Map(); let y = TOP;
+  for (const l of lanes) { laneTop.set(l, y); y += LANEPAD * 2 + laneInner.get(l); }
+  const height = y + AXISH + 10, width = colX(nCols - 1) + colW(nCols - 1) + 40;
+  for (const n of vis) {
+    const r = rank.get(n), i = slot.get(n);
+    if (n.kind === "req") {
+      n.w = RW; n.h = RH;
+      n.x = colX(0) + 22 + (i % 2) * (RW + RGAP);
+      n.y = laneTop.get(n.lane) + LANEPAD + Math.floor(i / 2) * (RH + RGAP);
+    } else {
+      n.w = W; n.h = H;
+      n.x = colX(r) + (COLW - W) / 2;
+      n.y = laneTop.get(n.lane) + LANEPAD + i * (H + ROWGAP);
+    }
+  }
+  const laneSlots = null;
+  return { lanes, laneTop, spans, phaseSpans: phaseSpans.filter(p => p.from != null), hasReqCol, width, height, contentBottom: y, colX, colW };
+}
+
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e); return e;
+}
+function wrap(text, maxChars, maxLines) {
+  const words = text.split(/\s+/), lines = []; let line = "";
+  for (const w of words) {
+    if ((line + " " + w).trim().length > maxChars && line) { lines.push(line); line = w; }
+    else line = (line + " " + w).trim();
+  }
+  if (line) lines.push(line);
+  if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = lines[maxLines - 1].replace(/\s*\S*$/, "") + "…"; }
+  return lines;
+}
+
+let L = null, svg = null, labelsG = null, axisG = null;
+function render() {
+  const vis = visibleNodes(), visSet = new Set(vis);
+  L = layout(vis);
+  const canvas = document.getElementById("canvas");
+  canvas.innerHTML = "";
+  svg = el("svg", { width: L.width * zoom, height: L.height * zoom, viewBox: `0 0 ${L.width} ${L.height}`, role: "img", "aria-label": "Design decision tree" });
+  canvas.appendChild(svg);
+  svg.addEventListener("click", e => { if (e.target === svg || e.target.classList.contains("bg")) select(null); });
+
+  const bands = el("g", {}, svg);
+  L.lanes.forEach((l, i) => {
+    const top = L.laneTop.get(l), bottom = i + 1 < L.lanes.length ? L.laneTop.get(L.lanes[i + 1]) : L.contentBottom;
+    el("rect", { x: 0, y: top, width: L.width, height: bottom - top, fill: LANE_COLORS[l] || "#f5f6f8", class: "bg" }, bands);
+    el("line", { x1: 0, x2: L.width, y1: bottom, y2: bottom, stroke: "#e3e7ec", "stroke-width": 1 }, bands);
+  });
+  const phaseG = el("g", {}, svg);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  L.phaseSpans.forEach((p, i) => {
+    const x1 = L.colX(p.from), x2 = L.colX(p.to) + L.colW(p.to);
+    if (i % 2 === 0) el("rect", { x: x1, y: TOP, width: x2 - x1, height: L.contentBottom - TOP, fill: "#1f3a5f", "fill-opacity": 0.035, class: "bg" }, phaseG);
+    if (p.empty) {
+      const t = el("text", { x: (x1 + x2) / 2, y: TOP + 40, "text-anchor": "middle", "font-size": 12, fill: "#9aa0a6", "font-style": "italic" }, phaseG);
+      t.textContent = "No decisions yet";
+    }
+  });
+  const colsG = el("g", {}, svg);
+  const colLine = x => el("line", { x1: x, x2: x, y1: TOP, y2: L.contentBottom, stroke: "#d5dbe2", "stroke-width": 1, "stroke-dasharray": "3 4" }, colsG);
+  if (L.hasReqCol) colLine(L.colX(1));
+  const phaseEnds = new Set(L.phaseSpans.map(p => p.to));
+  L.spans.forEach(s => { if (!phaseEnds.has(s.to)) colLine(L.colX(s.to) + L.colW(s.to)); });
+  L.phaseSpans.forEach(p => { const x = L.colX(p.to) + L.colW(p.to); el("line", { x1: x, x2: x, y1: TOP, y2: L.contentBottom, stroke: "#9aa6b5", "stroke-width": 1.2 }, colsG); });
+
+  const edgeG = el("g", {}, svg);
+  for (const e of graph.edges) {
+    if (!visSet.has(e.from) || !visSet.has(e.to)) continue;
+    const x1 = e.from.x + e.from.w, y1 = e.from.y + e.from.h / 2, x2 = e.to.x, y2 = e.to.y + e.to.h / 2;
+    const dx = Math.max(40, (x2 - x1) / 2);
+    const cross = e.from.lane !== e.to.lane;
+    if (e.from.lane === "SRD" && e.type !== "req") e.type = "root";
+    const color = e.type !== "dep" ? "#b8bec6" : cross ? "#d85a30" : "#8b9098";
+    e.el = el("path", { d: `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`, class: "edge", stroke: color,
+      "stroke-width": e.type !== "dep" ? 1 : 1.4, "stroke-dasharray": e.type !== "dep" ? "4 3" : "", "data-base": color }, edgeG);
+  }
+
+  const nodeG = el("g", {}, svg);
+  for (const n of vis) {
+    const g = el("g", { class: "node", transform: `translate(${n.x},${n.y})`, tabindex: 0, role: "button", "aria-label": n.name }, nodeG);
+    g.addEventListener("click", ev => { ev.stopPropagation(); select(n); });
+    g.addEventListener("keydown", ev => { if (ev.key === "Enter") select(n); });
+    if (n.kind === "req") {
+      el("rect", { width: n.w, height: n.h, rx: 6, fill: "#eef1f5", stroke: "#c9d1db", "stroke-width": 1, class: "box" }, g);
+      const t1 = el("text", { x: 9, y: 14, "font-size": 10.5, "font-weight": 700, fill: "#1f3a5f", "font-family": "ui-monospace, Menlo, Consolas, monospace" }, g);
+      t1.textContent = n.name;
+      const t2 = el("text", { x: 9, y: 27, "font-size": 10.5, fill: "#5f6b7a" }, g);
+      const tt = n.row.Title || ""; t2.textContent = tt.length > 24 ? tt.slice(0, 23).trim() + "…" : tt;
+    } else {
+      const sup = n.status === "superseded";
+      el("rect", { width: W, height: n.h, rx: 7, fill: "#fff", stroke: sup ? "#c4c8cd" : "#cfd6de", "stroke-width": 1, "stroke-dasharray": sup ? "4 3" : "", class: "box" }, g);
+      el("rect", { width: 5, height: n.h, rx: 2, fill: STATUS[n.status] }, g);
+      const lines = wrap(n.name, 27, 2);
+      lines.forEach((ln, i) => {
+        const t = el("text", { x: 14, y: 17 + i * 15, "font-size": 12, "font-weight": 600, fill: sup ? "#9aa0a6" : "#1f2933", "text-decoration": sup ? "line-through" : "" }, g);
+        t.textContent = ln;
+      });
+      const meta = [n.row.Status || "Open", n.row["Proof type"]].filter(Boolean).join(" · ");
+      const t = el("text", { x: 14, y: n.h - 9, "font-size": 10.5, fill: "#7a8593" }, g); t.textContent = meta;
+    }
+    n.g = g;
+  }
+
+  axisG = el("g", {}, svg);
+  el("rect", { x: 0, y: 0, width: L.width, height: AXISH, fill: "#fff" }, axisG);
+  el("line", { x1: 0, x2: L.width, y1: 0, y2: 0, stroke: "#cfd6de" }, axisG);
+  const fmtShort = d => d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  L.phaseSpans.forEach(p => {
+    const x1 = L.colX(p.from) + 4, x2 = L.colX(p.to) + L.colW(p.to) - 4;
+    const now = today >= p.start && today <= p.end;
+    el("rect", { x: x1, y: 8, width: x2 - x1, height: 26, rx: 5, fill: now ? "#1f3a5f" : "#e4e9f0" }, axisG);
+    const t = el("text", { x: (x1 + x2) / 2, y: 25.5, "text-anchor": "middle", "font-size": 12, "font-weight": 700, fill: now ? "#fff" : "#1f3a5f" }, axisG);
+    const label = p.name + "  ·  " + fmtShort(p.start) + " – " + fmtShort(p.end) + (now ? "  ·  now" : "");
+    t.textContent = (x2 - x1) > label.length * 6.6 ? label : p.name;
+  });
+  const tick = (from, to, label, strong) => {
+    if (!label) return;
+    const x1 = L.colX(from) + 6, x2 = L.colX(to) + L.colW(to) - 6;
+    el("line", { x1, x2, y1: 44, y2: 44, stroke: strong ? "#1f3a5f" : "#9aa0a6", "stroke-width": 2 }, axisG);
+    const t = el("text", { x: (x1 + x2) / 2, y: 62, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: strong ? "#1f3a5f" : "#5f6b7a" }, axisG);
+    t.textContent = label;
+  };
+  if (L.hasReqCol) tick(0, 0, "SRD requirements", false);
+  L.spans.forEach(s => tick(s.from, s.to, s.label, true));
+
+  labelsG = el("g", {}, svg);
+  L.lanes.forEach((l, i) => {
+    const top = L.laneTop.get(l), bottom = i + 1 < L.lanes.length ? L.laneTop.get(L.lanes[i + 1]) : L.contentBottom;
+    el("rect", { x: 0, y: top, width: LEFT - 14, height: bottom - top, fill: LANE_COLORS[l] || "#f5f6f8" }, labelsG);
+    el("line", { x1: LEFT - 14, x2: LEFT - 14, y1: top, y2: bottom, stroke: "#d5dbe2" }, labelsG);
+    const t = el("text", { x: 14, y: top + 24, "font-size": 13, "font-weight": 700, fill: LANE_TEXT[l] || "#1f2933" }, labelsG);
+    t.textContent = l;
+    const cnt = vis.filter(n => n.lane === l && n.kind === "decision").length;
+    const t2 = el("text", { x: 14, y: top + 41, "font-size": 11, fill: "#7a8593" }, labelsG);
+    t2.textContent = cnt + (cnt === 1 ? " decision" : " decisions");
+  });
+
+  canvas.onscroll = stick; stick();
+  updateStats();
+  if (selected && visSet.has(selected)) select(selected, true); else { selected = null; closePanel(); }
+}
+
+function stick() {
+  const c = document.getElementById("canvas");
+  if (!labelsG) return;
+  labelsG.setAttribute("transform", `translate(${c.scrollLeft / zoom},0)`);
+  const viewBottom = (c.scrollTop + c.clientHeight) / zoom;
+  const y = Math.min(L.height - AXISH, Math.max(L.contentBottom, viewBottom - AXISH));
+  axisG.setAttribute("transform", `translate(0,${Math.min(y, L.height - AXISH)})`);
+}
+
+function updateStats() {
+  const d = graph.nodes.filter(n => n.kind === "decision");
+  const f = d.filter(n => n.status === "frozen").length, o = d.filter(n => n.status === "open").length;
+  const reqs = graph.nodes.filter(n => n.kind === "req"), unc = reqs.filter(r => !r.children.length).length;
+  document.getElementById("stats").innerHTML = `<b>${d.length}</b> decisions · <b>${f}</b> frozen · <b>${o}</b> open · <b>${reqs.length - unc}</b>/${reqs.length} requirements addressed`;
+}
+
+function walk(start, key) {
+  const seen = new Set(), stack = [...start[key]];
+  while (stack.length) { const n = stack.pop(); if (seen.has(n)) continue; seen.add(n); stack.push(...n[key]); }
+  return seen;
+}
+
+function select(n, keepScroll) {
+  selected = n;
+  const vis = new Set(visibleNodes());
+  if (!n) {
+    graph.nodes.forEach(m => m.g && m.g.classList.remove("dim"));
+    graph.edges.forEach(e => { if (e.el) { e.el.classList.remove("dim"); e.el.setAttribute("stroke", e.el.dataset.base); e.el.setAttribute("stroke-width", e.type !== "dep" ? 1 : 1.4); } });
+    graph.nodes.forEach(m => m.g && m.g.querySelector(".box").setAttribute("stroke-width", 1));
+    closePanel(); return;
+  }
+  const up = walk(n, "parents"), down = walk(n, "children");
+  for (const m of graph.nodes) {
+    if (!m.g) continue;
+    const on = m === n || up.has(m) || down.has(m);
+    m.g.classList.toggle("dim", !on);
+    const box = m.g.querySelector(".box");
+    box.setAttribute("stroke-width", m === n ? 2.5 : on ? 1.6 : 1);
+    box.setAttribute("stroke", m === n ? "#185fa5" : up.has(m) ? "#378add" : down.has(m) ? "#d85a30" : (m.kind === "req" ? "#c9d1db" : (m.status === "superseded" ? "#c4c8cd" : "#cfd6de")));
+  }
+  for (const e of graph.edges) {
+    if (!e.el) continue;
+    const isUp = (e.to === n || up.has(e.to)) && (up.has(e.from));
+    const isDown = (e.from === n || down.has(e.from)) && down.has(e.to);
+    e.el.classList.toggle("dim", !(isUp || isDown));
+    e.el.setAttribute("stroke", isUp ? "#378add" : isDown ? "#d85a30" : e.el.dataset.base);
+    e.el.setAttribute("stroke-width", isUp || isDown ? 2 : 1);
+  }
+  openPanel(n, up, down, vis);
+  if (!keepScroll) scrollTo(n);
+}
+
+function scrollTo(n) {
+  if (!n.g) return;
+  const c = document.getElementById("canvas");
+  const cx = (n.x + n.w / 2) * zoom, cy = (n.y + n.h / 2) * zoom;
+  if (cx < c.scrollLeft + 160 || cx > c.scrollLeft + c.clientWidth - 40 || cy < c.scrollTop + 20 || cy > c.scrollTop + c.clientHeight - 60)
+    c.scrollTo({ left: cx - c.clientWidth / 2, top: cy - c.clientHeight / 2, behavior: "smooth" });
+}
+
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function field(title, value, isHtml) {
+  const v = isHtml ? value : (value && String(value).trim() ? `<p>${esc(value)}</p>` : `<p class="empty">Not filled in yet</p>`);
+  return `<div class="field"><h3>${title}</h3>${v}</div>`;
+}
+function linkList(arr, vis) {
+  if (!arr.length) return `<p class="empty">None</p>`;
+  return `<div class="links">${arr.map(m => `<a data-id="${m.id}">${m.kind === "req" ? esc(m.name + " · " + (m.row.Title || "")) : esc(m.name)}${vis.has(m) ? "" : " (hidden)"}</a>`).join("")}</div>`;
+}
+
+function openPanel(n, up, down, vis) {
+  const p = document.getElementById("panel");
+  const r = n.row; let html = "";
+  if (n.kind === "decision") {
+    const decParents = n.parents.filter(m => m.kind === "decision"), reqParents = n.parents.filter(m => m.kind === "req");
+    const missingReqs = (n.reqIds || []).filter(id => !graph.byReq.has(id));
+    html += `<div class="chips"><span class="chip">${esc(n.lane)}</span><span class="chip" style="color:#fff;background:${STATUS[n.status]};border-color:${STATUS[n.status]}">${esc(r.Status || "Open")}</span><span class="chip">${esc(fmtDate(n.date))}</span>${phaseName(n) ? `<span class="chip">${esc(phaseName(n))}</span>` : ""}${r["Proof type"] ? `<span class="chip">${esc(r["Proof type"])}</span>` : ""}</div>`;
+    html += field("Rationale", r.Rationale);
+    html += field("Notes", r.Notes);
+    html += field("Depends on", linkList(decParents, vis), true);
+    html += field("SRD requirements", linkList(reqParents, vis) + (missingReqs.length ? `<p class="empty">Not on the Requirements tab: ${esc(missingReqs.join(", "))}</p>` : ""), true);
+    html += field(`Directly affects (${n.children.length})`, linkList(n.children, vis), true);
+    html += field(`Everything downstream (${down.size})`, `<p>${down.size ? "Highlighted in orange in the tree." : "Nothing depends on this yet."}</p>`, true);
+    if (r["Owner"]) html += field("Owner", r["Owner"]);
+    const link = (r["Notion link"] || "").trim();
+    html += field("Research and full write-up", /^https?:\/\//i.test(link) ? `<div class="links"><a href="${esc(link)}" target="_blank" rel="noopener">Open the Notion page ↗</a></div>` : `<p class="empty">No Notion link yet</p>`, true);
+  } else {
+    html += `<div class="chips"><span class="chip">${esc(n.lane)}</span><span class="chip">${esc(r["SRD section"] || "")}</span>${r.Verification ? `<span class="chip">Verification: ${esc(r.Verification)}</span>` : ""}<span class="chip">${esc(r.Compliance || "Not started")}</span></div>`;
+    html += field("Requirement", r.Requirement);
+    html += field("Applies to", r["Applies to (SRD)"]);
+    if (r.Note) html += field("Note", r.Note);
+    html += field("Evidence", r.Evidence);
+    html += field(`Decisions addressing it (${n.children.length})`, n.children.length ? linkList(n.children, vis) : `<p class="empty">No decision references this requirement yet.</p>`, true);
+  }
+  if (graph.warnings.length && n.kind === "decision") {
+    const mine = graph.warnings.filter(w => w.includes("“" + n.name + "”"));
+    if (mine.length) html += `<div class="warn">${mine.map(esc).join("<br>")}</div>`;
+  }
+  p.innerHTML = `<div class="ph"><h2>${n.kind === "req" ? esc(n.name + " · " + (r.Title || "")) : esc(n.name)}</h2><button id="closeP" aria-label="Close">×</button></div><div class="pb">${html}</div>`;
+  p.classList.add("open");
+  document.getElementById("help").style.display = "none";
+  p.querySelector("#closeP").onclick = () => select(null);
+  p.querySelectorAll("a[data-id]").forEach(a => a.onclick = () => {
+    const m = graph.nodes.find(x => x.id === a.dataset.id);
+    if (m && !vis.has(m) && m.kind === "req") { document.getElementById("reqMode").value = "all"; render(); }
+    select(m);
+  });
+}
+function phaseName(n) {
+  if (!n.date) return "";
+  const k = n.date.getTime(), p = graph.phases.find(p => k >= p.start.getTime() && k <= p.end.getTime());
+  return p ? "Phase: " + p.name : "";
+}
+function closePanel() { const p = document.getElementById("panel"); p.classList.remove("open"); p.innerHTML = ""; document.getElementById("help").style.display = ""; }
+
+function setZoom(z) {
+  const c = document.getElementById("canvas");
+  const cx = (c.scrollLeft + c.clientWidth / 2) / zoom, cy = (c.scrollTop + c.clientHeight / 2) / zoom;
+  zoom = Math.min(2, Math.max(0.25, z));
+  svg.setAttribute("width", L.width * zoom); svg.setAttribute("height", L.height * zoom);
+  c.scrollLeft = cx * zoom - c.clientWidth / 2; c.scrollTop = cy * zoom - c.clientHeight / 2; stick();
+}
+document.getElementById("zin").onclick = () => setZoom(zoom * 1.2);
+document.getElementById("zout").onclick = () => setZoom(zoom / 1.2);
+document.getElementById("zfit").onclick = () => { const c = document.getElementById("canvas"); setZoom(Math.min(c.clientWidth / L.width, c.clientHeight / L.height, 1)); };
+document.getElementById("reqMode").onchange = render;
+document.getElementById("hideSup").onchange = render;
+document.getElementById("reload").onclick = load;
+const edit = document.getElementById("editSheet");
+if (CONFIG.editUrl) edit.href = CONFIG.editUrl; else edit.style.display = "none";
+document.getElementById("search").addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  const q = norm(e.target.value); if (!q) return;
+  const vis = new Set(visibleNodes());
+  const hit = graph.nodes.find(n => vis.has(n) && norm(n.name + " " + (n.row.Title || "")).includes(q))
+    || graph.nodes.find(n => norm(n.name + " " + (n.row.Title || "")).includes(q));
+  if (hit) { if (!vis.has(hit)) { document.getElementById("reqMode").value = "all"; render(); } select(hit); }
+});
+window.addEventListener("resize", () => L && stick());
+load();
+</script>
+</body>
+</html>
