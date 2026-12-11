@@ -399,7 +399,8 @@ function render() {
         const t = el("text", { x: 14, y: 17 + i * 15, "font-size": 12, "font-weight": 600, fill: sup ? "#9aa0a6" : "#1f2933", "text-decoration": sup ? "line-through" : "" }, g);
         t.textContent = ln;
       });
-      const meta = [n.row.Status || "Open", n.row["Proof type"]].filter(Boolean).join(" · ");
+      const nl = getLinks(n.row).length;
+      const meta = [n.row.Status || "Open", (n.row["Proof type"] || "").replace(/\s*[,;\n]+\s*/g, " + "), nl ? nl + (nl === 1 ? " link" : " links") : ""].filter(Boolean).join(" · ");
       const t = el("text", { x: 14, y: n.h - 9, "font-size": 10.5, fill: "#7a8593" }, g); t.textContent = meta;
     }
     n.g = g;
@@ -520,16 +521,16 @@ function openPanel(n, up, down, vis) {
   if (n.kind === "decision") {
     const decParents = n.parents.filter(m => m.kind === "decision"), reqParents = n.parents.filter(m => m.kind === "req");
     const missingReqs = (n.reqIds || []).filter(id => !graph.byReq.has(id));
-    html += `<div class="chips"><span class="chip">${esc(n.lane)}</span><span class="chip" style="color:#fff;background:${STATUS[n.status]};border-color:${STATUS[n.status]}">${esc(r.Status || "Open")}</span><span class="chip">${esc(fmtDate(n.date))}</span>${phaseName(n) ? `<span class="chip">${esc(phaseName(n))}</span>` : ""}${r["Proof type"] ? `<span class="chip">${esc(r["Proof type"])}</span>` : ""}</div>`;
-    html += field("Rationale", r.Rationale);
-    html += field("Notes", r.Notes);
+    html += `<div class="chips"><span class="chip">${esc(n.lane)}</span><span class="chip" style="color:#fff;background:${STATUS[n.status]};border-color:${STATUS[n.status]}">${esc(r.Status || "Open")}</span><span class="chip">${esc(fmtDate(n.date))}</span>${phaseName(n) ? `<span class="chip">${esc(phaseName(n))}</span>` : ""}${(r["Proof type"] || "").split(/[,;\n]+/).map(x => x.trim()).filter(Boolean).map(x => `<span class="chip">${esc(x)}</span>`).join("")}</div>`;
+    html += field("Rationale", linkify(r.Rationale), true);
+    html += field("Notes", linkify(r.Notes), true);
     html += field("Depends on", linkList(decParents, vis), true);
     html += field("SRD requirements", linkList(reqParents, vis) + (missingReqs.length ? `<p class="empty">Not on the Requirements tab: ${esc(missingReqs.join(", "))}</p>` : ""), true);
     html += field(`Directly affects (${n.children.length})`, linkList(n.children, vis), true);
     html += field(`Everything downstream (${down.size})`, `<p>${down.size ? "Highlighted in orange in the tree." : "Nothing depends on this yet."}</p>`, true);
     if (r["Owner"]) html += field("Owner", r["Owner"]);
-    const link = (r["Notion link"] || "").trim();
-    html += field("Research and full write-up", /^https?:\/\//i.test(link) ? `<div class="links"><a href="${esc(link)}" target="_blank" rel="noopener">Open the Notion page ↗</a></div>` : `<p class="empty">No Notion link yet</p>`, true);
+    const links = getLinks(r);
+    html += field(`Evidence and write-up (${links.length})`, links.length ? `<div class="links">${links.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(linkLabel(u))} ↗</a>`).join("")}</div>` : `<p class="empty">No links yet</p>`, true);
   } else {
     html += `<div class="chips"><span class="chip">${esc(n.lane)}</span><span class="chip">${esc(r["SRD section"] || "")}</span>${r.Verification ? `<span class="chip">Verification: ${esc(r.Verification)}</span>` : ""}<span class="chip">${esc(r.Compliance || "Not started")}</span></div>`;
     html += field("Requirement", r.Requirement);
@@ -557,6 +558,25 @@ function phaseName(n) {
   const k = n.date.getTime(), p = graph.phases.find(p => k >= p.start.getTime() && k <= p.end.getTime());
   return p ? "Phase: " + p.name : "";
 }
+function linkLabel(u) {
+  let h = ""; try { h = new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return u; }
+  const p = u.split("?")[0].toLowerCase();
+  if (/\.pdf$/.test(p)) return "PDF";
+  if (/\.(png|jpe?g|gif|webp|svg)$/.test(p)) return "Image";
+  if (h.includes("notion")) return "Notion page";
+  if (h === "drive.google.com") return "Google Drive file";
+  if (h === "docs.google.com") return p.includes("/spreadsheets/") ? "Google Sheet" : p.includes("/presentation/") ? "Google Slides" : "Google Doc";
+  if (h.includes("github")) return "GitHub";
+  if (h.includes("youtube") || h === "youtu.be") return "Video";
+  return h;
+}
+function urlsIn(text) { return ((text || "").match(/https?:\/\/[^\s<>"']+/g) || []).map(u => u.replace(/[.,;)]+$/, "")); }
+function linkify(text) {
+  if (!text || !String(text).trim()) return `<p class="empty">Not filled in yet</p>`;
+  const parts = String(text).split(/(https?:\/\/[^\s<>"']+)/g);
+  return "<p>" + parts.map((x, i) => i % 2 ? `<a href="${esc(x.replace(/[.,;)]+$/, ""))}" target="_blank" rel="noopener">${esc(linkLabel(x))} ↗</a>` : esc(x)).join("") + "</p>";
+}
+function getLinks(r) { return [...new Set(urlsIn((r["Links"] || "") + " " + (r["Notion link"] || "")))]; }
 function closePanel() { const p = document.getElementById("panel"); p.classList.remove("open"); p.innerHTML = ""; document.getElementById("help").style.display = ""; }
 
 function setZoom(z) {
